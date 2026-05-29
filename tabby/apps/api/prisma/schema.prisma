@@ -1,0 +1,150 @@
+// Tabby v0.1 — Prisma schema
+// Postgres source-of-truth for users, groups, memberships, expenses, balances.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String   @id @default(uuid()) @db.Uuid
+  supabaseUserId  String   @unique @map("supabase_user_id") @db.Uuid
+  name            String
+  email           String?  @unique
+  phone           String?
+  defaultCurrency String   @default("USD") @map("default_currency")
+  locale          String   @default("en")
+  proActive       Boolean  @default(false) @map("pro_active")
+  proExpiresAt    DateTime? @map("pro_expires_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  memberships     Membership[]
+  groupsCreated   Group[]      @relation("group_created_by")
+  expensesCreated Expense[]    @relation("expense_created_by")
+  payerEntries    PayerEntry[]
+  splitEntries    SplitEntry[]
+  settlementsFrom Settlement[] @relation("settlement_from")
+  settlementsTo   Settlement[] @relation("settlement_to")
+
+  @@map("users")
+}
+
+model Group {
+  id              String    @id @default(uuid()) @db.Uuid
+  name            String
+  type            String    @default("trip")
+  defaultCurrency String    @default("USD") @map("default_currency")
+  photoUrl        String?   @map("photo_url")
+  startDate       DateTime? @map("start_date") @db.Date
+  endDate         DateTime? @map("end_date") @db.Date
+  budgetTotal     Decimal?  @map("budget_total") @db.Decimal(12, 2)
+  createdById     String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  archivedAt      DateTime? @map("archived_at")
+
+  createdBy   User         @relation("group_created_by", fields: [createdById], references: [id])
+  memberships Membership[]
+  expenses    Expense[]
+  settlements Settlement[]
+
+  @@map("groups")
+}
+
+model Membership {
+  groupId  String   @map("group_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  role     String   @default("member")
+  joinedAt DateTime @default(now()) @map("joined_at")
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, userId])
+  @@map("memberships")
+}
+
+model Expense {
+  id          String   @id @default(uuid()) @db.Uuid
+  groupId     String   @map("group_id") @db.Uuid
+  amount      Decimal  @db.Decimal(12, 2)
+  currency    String
+  splitMode   String   @default("equal") @map("split_mode")
+  category    String?
+  note        String?
+  receiptId   String?  @map("receipt_id") @db.Uuid
+  createdById String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  version     Int      @default(1)
+  deletedAt   DateTime? @map("deleted_at")
+
+  group     Group        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy User         @relation("expense_created_by", fields: [createdById], references: [id])
+  payers    PayerEntry[]
+  splits    SplitEntry[]
+
+  @@index([groupId, createdAt])
+  @@map("expenses")
+}
+
+model PayerEntry {
+  id        String  @id @default(uuid()) @db.Uuid
+  expenseId String  @map("expense_id") @db.Uuid
+  userId    String  @map("user_id") @db.Uuid
+  amount    Decimal @db.Decimal(12, 2)
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@index([expenseId])
+  @@map("payer_entries")
+}
+
+model SplitEntry {
+  id        String  @id @default(uuid()) @db.Uuid
+  expenseId String  @map("expense_id") @db.Uuid
+  userId    String  @map("user_id") @db.Uuid
+  share     Decimal @db.Decimal(12, 2)
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@index([expenseId])
+  @@map("split_entries")
+}
+
+model Settlement {
+  id                       String    @id @default(uuid()) @db.Uuid
+  groupId                  String    @map("group_id") @db.Uuid
+  fromUserId               String    @map("from_user") @db.Uuid
+  toUserId                 String    @map("to_user") @db.Uuid
+  amount                   Decimal   @db.Decimal(12, 2)
+  currency                 String
+  method                   String?
+  confirmedByRecipientAt   DateTime? @map("confirmed_by_recipient_at")
+  createdAt                DateTime  @default(now()) @map("created_at")
+
+  group    Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  fromUser User  @relation("settlement_from", fields: [fromUserId], references: [id])
+  toUser   User  @relation("settlement_to", fields: [toUserId], references: [id])
+
+  @@index([groupId, createdAt])
+  @@map("settlements")
+}
+
+model ExpenseEvent {
+  id            BigInt   @id @default(autoincrement())
+  expenseId     String   @map("expense_id") @db.Uuid
+  groupId       String   @map("group_id") @db.Uuid
+  type          String
+  payload       Json
+  actor         String   @db.Uuid
+  clientEventId String   @unique @map("client_event_id")
+  ts            DateTime @default(now())
+
+  @@index([groupId, ts])
+  @@map("expense_events")
+}
